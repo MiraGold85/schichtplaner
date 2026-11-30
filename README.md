@@ -13,9 +13,10 @@ Handy-Web-App zum Planen von Arbeitszeiten für mehrere Arbeitgeber.
 - Mehrere Tage im Kalender markieren und deren Termine auf einmal löschen (mit Rückgängig)
 - Termine auf andere Tage kopieren (z. B. „jede Woche, 3 Wochen lang“)
 - Minijob-Grenze mit Fortschrittsbalken (Grenze in der App änderbar)
-- Stundenkonto pro Arbeitgeber: Soll pro Woche oder Monat, Startdatum, Anfangsstand, Plus-/Minusstunden
+- Sollstunden pro Arbeitgeber: Soll pro Woche oder Monat, Startdatum; bei Bezahlung nach Stunden nur Soll/Ist-Vergleich, beim Festgehalt und Minijob echtes Stundenkonto mit Plus-/Minusstunden
 - Urlaub und Krankheit mit Stunden-Gutschrift (auch über mehrere Tage), Überstundenabbau (frei ohne Gutschrift)
 - Stundenkonto: Auszahlung von Überstunden (zählt zum Verdienst/zur Minijob-Grenze) und Korrekturen
+- Brutto → Netto: Brutto-Stundenlohn mit Steuerklasse, Kindern, Kirchensteuer, KV-Zusatzbeitrag (Schätzung inkl. Midijob-Übergangsbereich) oder genau nach dem Verhältnis einer Lohnabrechnung; Minijob brutto = netto
 - Kundenverwaltung: Name, Arbeitgeber, Adresse (Navigation), Telefon, übliche Dauer, bevorzugte Termine, Notizen; neue Namen beim Eintragen werden automatisch gespeichert
 - Private Kategorien mit eigener Farbe (z. B. „Pferde“), zählen nicht als Arbeitszeit
 - Kilometer und Fahrzeit automatisch aus den Adressen (OpenStreetMap: Photon/OSRM), Kilometergeld nur zwischen Terminen oder für alle Fahrten

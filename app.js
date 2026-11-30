@@ -659,6 +659,48 @@ const isNoMinus = emp => emp.account.noMinus ?? !!emp.limit;
 const isCapped = e => !!(e.limit && e.rate && e.account && isNoMinus(e));
 const isFixedPay = e => !!(e.account && e.account.pay === 'fixed' && !isCapped(e));
 
+/* ---------- Brutto → Netto (nur Schätzung, Stand 2026) ---------- */
+const MIDI_UPPER = 2000; // Obergrenze Übergangsbereich (Midijob)
+const isGross = e => !!(e && e.wage && e.wage.gross && !e.limit && e.rate); // Minijob: brutto = netto
+// Einkommensteuer-Grundtarif 2026 (§ 32a EStG)
+function incomeTax(zve) {
+  zve = Math.floor(Math.max(0, zve));
+  if (zve <= 12348) return 0;
+  if (zve <= 17799) { const y = (zve - 12348) / 10000; return Math.floor((914.51 * y + 1400) * y); }
+  if (zve <= 69878) { const z = (zve - 17799) / 10000; return Math.floor((173.10 * z + 2397) * z + 1034.87); }
+  if (zve <= 277825) return Math.floor(0.42 * zve - 11135.63);
+  return Math.floor(0.45 * zve - 19470.38);
+}
+// Monatliches Netto aus monatlichem Brutto
+function netMonth(e, gross) {
+  const w = e.wage || {};
+  if (!isGross(e) || !(gross > 0)) return { gross, net: gross, sv: 0, tax: 0, church: 0, slip: false, midi: false };
+  if (w.slipGross > 0 && w.slipNet > 0) {
+    const net = gross * (w.slipNet / w.slipGross);
+    return { gross, net, slip: true, midi: gross > MINIJOB_LIMIT && gross < MIDI_UPPER };
+  }
+  const zusatz = w.zusatz != null ? w.zusatz : 2.9;
+  const rates = { kv: 0.073 + zusatz / 200, pv: 0.018 + (w.children ? 0 : 0.006), rv: 0.093, av: 0.013 };
+  const midi = gross > MINIJOB_LIMIT && gross < MIDI_UPPER;
+  // Übergangsbereich: Arbeitnehmer zahlt Beiträge nur auf eine verminderte Bemessungsgrundlage
+  const base = gross <= MINIJOB_LIMIT ? 0 : midi ? MIDI_UPPER / (MIDI_UPPER - MINIJOB_LIMIT) * (gross - MINIJOB_LIMIT) : gross;
+  const sv = base * (rates.kv + rates.pv + rates.rv + rates.av);
+  const cls = Number(w.taxClass) || 1;
+  const annual = gross * 12;
+  // Pauschbeträge (Arbeitnehmer 1.230 €, Sonderausgaben 36 €) + Vorsorgepauschale ≈ eigene Sozialabgaben
+  let zve = annual - sv * 12 - (cls === 6 ? 0 : 1230 + 36) - (cls === 2 ? 4260 : 0);
+  zve = Math.max(0, zve);
+  let tax;
+  if (cls === 3) tax = 2 * incomeTax(zve / 2);
+  else if (cls === 5 || cls === 6) tax = Math.max(2 * (incomeTax(zve * 1.25) - incomeTax(zve * 0.75)), Math.floor(zve * 0.14));
+  else tax = incomeTax(zve);
+  const soli = tax > 20350 ? Math.min(tax * 0.055, (tax - 20350) * 0.119) : 0;
+  const churchRate = ['BY', 'BW'].includes(state.settings.region) ? 0.08 : 0.09;
+  const church = w.church ? tax * churchRate : 0;
+  const t = (tax + soli) / 12, c = church / 12;
+  return { gross, net: gross - sv - t - c, sv, tax: t, church: c, slip: false, midi };
+}
+
 // Minijob-Monat Schritt für Schritt ab Kontostart berechnen
 function cappedMonth(emp, year, month, occ) {
   const cap = emp.limit / emp.rate * 60;
@@ -1795,6 +1837,15 @@ function openEmployerDialog(emp, asCategory = false) {
   $('account-nominus').checked = acc ? isNoMinus(emp) : !!(emp && emp.limit);
   $('account-pay').value = acc && acc.pay === 'fixed' ? 'fixed' : 'hourly';
   updateLimitSuggestion();
+  const w = (emp && emp.wage) || {};
+  $('wage-type').value = w.gross ? 'gross' : 'net';
+  $('wage-class').value = String(w.taxClass || 1);
+  writeNum('wage-zusatz', w.zusatz);
+  $('wage-children').checked = !!w.children;
+  $('wage-church').checked = !!w.church;
+  writeNum('wage-slip-gross', w.slipGross);
+  writeNum('wage-slip-net', w.slipNet);
+  updateWageFields();
   const used = state.employers.map(e => e.color);
   employerColor = emp ? emp.color : (COLORS.find(c => !used.includes(c)) || COLORS[0]);
   renderColorPicker();
@@ -1836,6 +1887,12 @@ $('employer-form').addEventListener('submit', e => {
     name, color: employerColor, rate: num('employer-rate'), limit, account, items,
     travelPay: $('employer-travelpay').value, kmEnabled, kmRate: kmEnabled ? (num('employer-kmrate') || null) : null,
     kmPay: $('employer-kmpay').value, address: $('employer-address').value.trim(),
+    wage: limit ? null : {
+      gross: $('wage-type').value === 'gross', taxClass: Number($('wage-class').value) || 1,
+      zusatz: (() => { const v = parseFloat(String($('wage-zusatz').value).replace(',', '.')); return isFinite(v) && v >= 0 ? v : null; })(),
+      children: $('wage-children').checked, church: $('wage-church').checked,
+      slipGross: num('wage-slip-gross'), slipNet: num('wage-slip-net'),
+    },
   };
   if (editingEmployer) Object.assign(editingEmployer, data);
   else state.employers.push({ id: uid(), ...data });
@@ -1860,10 +1917,21 @@ $('employer-delete').addEventListener('click', () => {
   render();
 });
 
+// Brutto/Netto nur außerhalb des Minijobs; „Keine Minusstunden“ nur beim Minijob
+function updateWageFields() {
+  const mini = $('employer-minijob').checked;
+  $('wage-fields').hidden = mini;
+  $('gross-fields').hidden = mini || $('wage-type').value !== 'gross';
+  $('nominus-field').hidden = !mini;
+  if (!mini) $('account-nominus').checked = false;
+}
+$('wage-type').addEventListener('change', updateWageFields);
+
 $('employer-minijob').addEventListener('change', e => {
   $('limit-field').hidden = !e.target.checked;
   if (e.target.checked && !$('employer-limit').value) $('employer-limit').value = String(MINIJOB_LIMIT);
   $('account-nominus').checked = e.target.checked;
+  updateWageFields();
   updateLimitSuggestion();
 });
 
@@ -1994,7 +2062,7 @@ function monthPayInfo(e, year, month, occ) {
     minAll += paidMinutes(dayTotals(list).get(e.id));
     plannedAll += paidMinutes(dayTotals(list, notDone).get(e.id));
   }
-  const payout = e.account ? adjustmentsIn(e, mStart, mEnd).filter(a => a.type === 'payout').reduce((x, a) => x + a.min, 0) : 0;
+  const payout = e.account && (isFixedPay(e) || isCapped(e)) ? adjustmentsIn(e, mStart, mEnd).filter(a => a.type === 'payout').reduce((x, a) => x + a.min, 0) : 0;
   const info = { minAll, plannedAll, payout, paidMin: minAll + payout, plannedMoneyMin: plannedAll, capped: null, fixedSoll: null };
   if (e.account && mEnd >= e.account.start) {
     if (isCapped(e)) {
@@ -2070,7 +2138,7 @@ function renderStats() {
 
   const mStart = toISO(new Date(year, month, 1)), mEnd = toISO(new Date(year, month, days));
   for (const e of workEmployers()) {
-    per.get(e.id).payout = mode === 'month' && e.account ? adjustmentsIn(e, mStart, mEnd).filter(a => a.type === 'payout').reduce((x, a) => x + a.min, 0) : 0;
+    per.get(e.id).payout = mode === 'month' && e.account && (isFixedPay(e) || isCapped(e)) ? adjustmentsIn(e, mStart, mEnd).filter(a => a.type === 'payout').reduce((x, a) => x + a.min, 0) : 0;
   }
   // Monatsgehalt (Festgehalt/Minijob mit Konto) lässt sich nicht auf Tag/Woche umlegen
   const monthlyPay = () => false; // seit „anteilig“ wird überall ein Verdienst gezeigt
@@ -2117,6 +2185,10 @@ function renderStats() {
     }
   }
   const max = Math.max(1, ...[...per.values()].map(p => p.min));
+  // Netto-Anteil: aus dem Brutto des ganzen Monats (Abzüge hängen vom Monatsbrutto ab)
+  const monthGross = e => monthPayInfo(e, year, month, occ).paidMin / 60 * e.rate;
+  const netRatio = e => { const b = monthGross(e); return b > 0 ? netMonth(e, b).net / b : 1; };
+  let totalNet = 0, anyGross = false;
   let totalMin = 0, totalMoney = 0, anyRate = false, totalTravel = 0, totalUnpaidTravel = 0, totalKmMoney = 0, totalPlanned = 0, totalPlannedMoney = 0;
   const splitText = (done, planned) => done ? `✓ ${fmtHours(done)} erledigt · 📅 ${fmtHours(planned)} geplant` : '📅 alles noch geplant';
   const card = el('div', { class: 'card' });
@@ -2136,6 +2208,9 @@ function renderStats() {
       anyRate = true;
       money = mode === 'month' ? (moneyMin(p) / 60) * e.rate : ((p.share ? p.shareMin : p.min) / 60) * e.rate;
       totalMoney += money;
+      p.net = isGross(e) ? money * netRatio(e) : money;
+      if (isGross(e)) anyGross = true;
+      totalNet += p.net;
     }
     card.append(el('div', { class: 'stat-row' },
       el('i', { class: 'dot', style: `background:${e.color}` }),
@@ -2157,7 +2232,8 @@ function renderStats() {
           el('div', { class: 'planned', style: `width:${(p.planned / max) * 100}%;--c:${e.color}` }))),
       el('div', {},
         el('div', { class: 'stat-hours' }, fmtHours(p.min)),
-        money != null ? el('div', { class: 'stat-money' }, fmtMoney(money)) : null,
+        money != null ? el('div', { class: 'stat-money' }, fmtMoney(money) + (isGross(e) ? ' brutto' : '')) : null,
+        money != null && isGross(e) ? el('div', { class: 'stat-money net' }, `≈ ${fmtMoney(p.net)} netto`) : null,
         kmMoney ? el('div', { class: 'stat-money' }, `+ ${fmtMoney(kmMoney)} km`) : null)));
   }
   box.append(card);
@@ -2212,6 +2288,29 @@ function renderStats() {
     if (km) limitCard.append(el('p', { class: 'hint' }, `🛣️ + ${fmtMoney(km)} Kilometergeld kommen netto obendrauf – sie zählen nicht zur Grenze.`));
     box.append(limitCard);
   }
+  // Brutto → Netto für den ganzen Monat
+  for (const e of mode === 'month' ? workEmployers().filter(isGross) : []) {
+    const b = monthGross(e);
+    if (!(b > 0)) continue;
+    const n = netMonth(e, b);
+    const row = (label, value, cls = '') => el('div', { class: 'acc-row ' + cls }, el('span', {}, label), el('span', {}, value));
+    const c = el('div', { class: 'card' }, el('h2', {}, `Brutto → Netto · ${e.name}`),
+      row('Brutto' + (per.get(e.id).plannedAll ? ' (inkl. geplant)' : ''), fmtMoney(b)));
+    if (n.slip) {
+      c.append(row('Abzüge', '− ' + fmtMoney(b - n.net)),
+        row('Netto', fmtMoney(n.net), 'big plus'),
+        el('p', { class: 'hint' }, `Gerechnet mit dem Verhältnis aus deiner Lohnabrechnung (${String(Math.round(e.wage.slipNet / e.wage.slipGross * 1000) / 10).replace('.', ',')} % kommen an).`));
+    } else {
+      c.append(row('Sozialversicherung', '− ' + fmtMoney(n.sv)),
+        row('Lohnsteuer', n.tax ? '− ' + fmtMoney(n.tax) : fmtMoney(0)),
+        e.wage.church ? row('Kirchensteuer', n.church ? '− ' + fmtMoney(n.church) : fmtMoney(0)) : '',
+        row('Netto (geschätzt)', fmtMoney(n.net), 'big plus'),
+        el('p', { class: 'hint' }, 'Das ist eine Schätzung, die echte Abrechnung kann etwas abweichen. Wenn du in den Einstellungen Brutto und Netto von einer Lohnabrechnung einträgst, rechnet die App genau mit deinen Zahlen.'));
+    }
+    if (n.midi) c.append(el('p', { class: 'hint' }, `Midijob (Übergangsbereich ${fmtMoney(MINIJOB_LIMIT)}–${fmtMoney(MIDI_UPPER)}): Du zahlst weniger Sozialabgaben als normal, bist aber voll versichert.`));
+    if (per.get(e.id).kmMoney) c.append(el('p', { class: 'hint' }, `🛣️ Dazu kommen ${fmtMoney(per.get(e.id).kmMoney)} Kilometergeld (netto).`));
+    box.append(c);
+  }
   // Stundenkonto pro Arbeitgeber (geplant = ab Kontostart, noch nicht erledigt)
   const plannedOf = e => {
     let m = 0;
@@ -2254,24 +2353,22 @@ function renderStats() {
         box.append(accCard);
         continue;
       }
-      if (isNoMinus(e)) {
-        const carry = plusCarry(e, year, month, occ);
-        const diff = r.ist + r.adj - r.soll;
-        const endPlus = Math.max(0, carry + diff);
+      if (!isFixedPay(e)) {
+        // Bezahlt wird, was gearbeitet wurde: kein Konto, nur Vergleich mit dem Soll
+        accCard.querySelector('h2').textContent = `Sollstunden · ${e.name}`;
+        const corr = adjustmentsIn(e, mStart, mEnd).filter(a => a.type !== 'payout');
+        const corrMin = corr.reduce((x, a) => x + a.min, 0);
+        const diff = r.ist + corrMin - r.soll;
         accCard.append(
-          el('p', { class: 'hint' }, sollText + ' · keine Minusstunden'),
-          row('Plus aus Vormonaten', fmtSigned(carry), carry > 0 ? 'plus' : ''),
+          el('p', { class: 'hint' }, sollText + ' · bezahlt wird, was du arbeitest – deshalb wird nichts angespart'),
           row('Soll diesen Monat', fmtHours(Math.round(r.soll))),
-          row('Ist (inkl. geplant)', fmtHours(Math.round(r.ist))),
+          row('Gearbeitet (inkl. geplant)', fmtHours(Math.round(r.ist))),
           plannedOf(e) ? row('davon noch geplant', fmtHours(Math.round(plannedOf(e))), 'sub') : '',
-          ...adjRows());
-        if (diff >= 0) accCard.append(row('Neue Plusstunden', fmtSigned(diff), diff > 0 ? 'plus' : ''));
-        else if (carry > 0) accCard.append(row('Plus abgebaut', fmtHours(Math.round(Math.min(carry, -diff)))));
-        accCard.append(row(`Plusstunden Ende ${new Date(year, month, 1).toLocaleDateString('de-DE', { month: 'long' })}`, fmtSigned(endPlus), 'big ' + (endPlus > 0 ? 'plus' : '')));
-        if (carry + diff < 0) {
-          accCard.append(el('p', { class: 'hint' }, `Noch ${fmtHours(Math.round(-(carry + diff)))} bis zum Soll frei – kein Minus, es wird einfach nur ausgezahlt, was du arbeitest.`));
-        }
-        accCard.append(adjButton());
+          ...adjRows().filter((_, i) => adjustmentsIn(e, mStart, mEnd)[i].type !== 'payout'),
+          Math.round(diff) > 0 ? row('Über dem Soll', fmtSigned(diff), 'big plus')
+            : Math.round(diff) < 0 ? row('Noch bis zum Soll', fmtHours(Math.round(-diff)), 'big')
+            : row('Soll genau erreicht', '✓', 'big plus'));
+        if (Math.round(diff) > 0) accCard.append(el('p', { class: 'hint' }, 'Die Stunden über dem Soll werden ganz normal mit ausgezahlt – sie sind schon im Verdienst enthalten.'));
         box.append(accCard);
         continue;
       }
@@ -2306,13 +2403,14 @@ function renderStats() {
     all && totalPlanned ? sub('✓ davon erledigt', fmtHours(totalMin - totalPlanned)) : null,
     all && totalPlanned ? sub('📅 noch geplant', fmtHours(totalPlanned)) : null,
     anyRate ? sub(all ? (totalPlanned ? 'Verdienst (inkl. geplant)' : 'Verdienst') : statsFilter === 'done' ? 'Verdienst bisher' : 'Verdienst noch geplant', fmtMoney(totalMoney)) : null,
+    anyGross ? sub('≈ davon kommt netto an', fmtMoney(totalNet)) : null,
     anyRate && all && totalPlanned ? sub('bisher verdient', fmtMoney(totalMoney - totalPlannedMoney)) : null,
     mode !== 'month' && workEmployers().some(e => e.rate && per.get(e.id).share && per.get(e.id).min)
       ? el('p', { class: 'hint', style: 'margin:8px 0 0' }, 'Gezählt werden die gearbeiteten Stunden × Stundenlohn (beim Minijob bis zur Grenze). Was am Monatsende wirklich ausgezahlt wird, steht in der Monatsansicht.') : null,
     totalKmMoney ? sub('Kilometergeld (netto, extra)', fmtMoney(totalKmMoney)) : null,
     anyRate && totalKmMoney ? el('div', { class: 'total', style: 'margin-top:8px' },
-      el('span', {}, 'Auszahlung inkl. Kilometergeld' + (statsFilter === 'done' ? ' (bisher)' : statsFilter === 'planned' ? ' (geplant)' : '')),
-      el('span', {}, fmtMoney(totalMoney + totalKmMoney))) : null,
+      el('span', {}, (anyGross ? 'Netto-Auszahlung inkl. Kilometergeld' : 'Auszahlung inkl. Kilometergeld') + (statsFilter === 'done' ? ' (bisher)' : statsFilter === 'planned' ? ' (geplant)' : '')),
+      el('span', {}, fmtMoney((anyGross ? totalNet : totalMoney) + totalKmMoney))) : null,
     totalTravel ? sub('Unbezahlte Fahrzeit', fmtHours(totalUnpaidTravel)) : null,
     totalTravel ? el('div', { class: 'total', style: 'margin-top:10px' },
       el('span', {}, '🚗 Unterwegs insgesamt'), el('span', {}, fmtHours(totalMin + totalUnpaidTravel))) : null));
@@ -2374,7 +2472,7 @@ function renderSettings() {
   el1.replaceChildren(...workEmployers().map(e =>
     el('button', { class: 'list-item', onclick: () => openEmployerDialog(e) },
       el('i', { class: 'dot', style: `background:${e.color};width:18px;height:18px` }),
-      el('span', { class: 'grow' }, e.name, e.rate ? el('small', {}, fmtMoney(e.rate) + ' / Std.') : null),
+      el('span', { class: 'grow' }, e.name, e.rate ? el('small', {}, fmtMoney(e.rate) + ' / Std.' + (isGross(e) ? ' brutto' : '')) : null),
       el('span', { class: 'hint' }, '›'))));
   if (!workEmployers().length) el1.append(el('p', { class: 'hint' }, 'Noch keine Arbeitgeber.'));
 

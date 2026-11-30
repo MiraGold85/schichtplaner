@@ -167,6 +167,7 @@ main { padding: 0 12px; max-width: 560px; margin: 0 auto; }
 .stat-row small { color: var(--muted); }
 .stat-hours { font-size: 1.25rem; font-weight: 700; text-align: right; }
 .stat-money { font-size: .85rem; color: var(--muted); text-align: right; }
+.stat-money.net { color: #16a34a; font-weight: 600; }
 .bar { height: 6px; border-radius: 3px; background: var(--line); margin-top: 6px; overflow: hidden; }
 .bar > div { height: 100%; }
 .total { display: flex; justify-content: space-between; font-weight: 700; font-size: 1.1rem; }

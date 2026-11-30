@@ -314,9 +314,34 @@
       <label class="field">Name <input type="text" id="employer-name" required maxlength="40" autocomplete="off"></label>
       <div class="field">Farbe <div class="colors" id="employer-colors"></div></div>
       <div class="work-only">
-      <label class="field">Stundenlohn in € <span class="opt">(optional – was bei dir ankommt; beim Minijob der Lohn laut Vertrag)</span>
+      <label class="field">Stundenlohn in € <span class="opt">(optional – beim Minijob der Lohn laut Vertrag)</span>
         <input type="text" id="employer-rate" inputmode="decimal" placeholder="z. B. 14,50" autocomplete="off">
       </label>
+      <div id="wage-fields">
+        <label class="field">Der Stundenlohn ist
+          <select id="wage-type">
+            <option value="net">so, wie er bei mir ankommt</option>
+            <option value="gross">brutto – die App rechnet das Netto aus</option>
+          </select>
+        </label>
+        <div id="gross-fields" hidden>
+          <div class="row">
+            <label class="field">Steuerklasse
+              <select id="wage-class"><option value="1">I</option><option value="2">II</option><option value="3">III</option><option value="4">IV</option><option value="5">V</option><option value="6">VI</option></select>
+            </label>
+            <label class="field">KV-Zusatzbeitrag in % <span class="opt">(Krankenkasse)</span>
+              <input type="text" id="wage-zusatz" inputmode="decimal" placeholder="2,9" autocomplete="off">
+            </label>
+          </div>
+          <label class="check"><input type="checkbox" id="wage-children"> Ich habe Kinder <span class="opt">(sonst 0,6&nbsp;% Zuschlag zur Pflegeversicherung)</span></label>
+          <label class="check"><input type="checkbox" id="wage-church"> Ich zahle Kirchensteuer</label>
+          <p class="opt">Ohne weitere Angaben schätzt die App das Netto. Genauer wird es mit deiner Lohnabrechnung: Trag Brutto und Netto eines Monats ein (Netto ohne Kilometergeld), dann rechnet die App mit deinem echten Verhältnis.</p>
+          <div class="row">
+            <label class="field">Brutto laut Abrechnung <input type="text" id="wage-slip-gross" inputmode="decimal" placeholder="€" autocomplete="off"></label>
+            <label class="field">Netto laut Abrechnung <input type="text" id="wage-slip-net" inputmode="decimal" placeholder="€" autocomplete="off"></label>
+          </div>
+        </div>
+      </div>
       <label class="field">Fahrzeit
         <select id="employer-travelpay">
           <option value="none">wird nicht bezahlt</option>
@@ -349,7 +374,7 @@
         <textarea id="employer-items" rows="3" placeholder="z. B.&#10;Reithelm&#10;Stiefel"></textarea>
       </label>
       <div class="work-only">
-      <label class="check"><input type="checkbox" id="employer-account"> Stundenkonto führen <span class="opt">(Plus-/Minusstunden)</span></label>
+      <label class="check"><input type="checkbox" id="employer-account"> Sollstunden / Stundenkonto <span class="opt">(vergleicht deine Stunden mit dem Soll)</span></label>
       <div id="account-fields" hidden>
         <div class="row">
           <label class="field">Sollstunden <input type="text" id="account-amount" inputmode="decimal" placeholder="z. B. 20" autocomplete="off"></label>
@@ -363,9 +388,9 @@
             <option value="hourly">nach gearbeiteten Stunden</option>
             <option value="fixed">festes Monatsgehalt für die Sollstunden</option>
           </select>
-          <span class="opt">Beim Minijob mit „Keine Minusstunden“ wird automatisch bis zur Grenze ausgezahlt, der Rest kommt aufs Konto.</span>
+          <span class="opt">Nach Stunden: Es wird nur mitgezählt, wie viel du im Vergleich zum Soll arbeitest – kein Plus/Minus, denn alles wird ausgezahlt. Festgehalt: Die Differenz läuft übers Stundenkonto. Minijob mit „Keine Minusstunden“: Ausgezahlt wird bis zur Grenze, der Rest kommt aufs Konto.</span>
         </label>
-        <label class="check"><input type="checkbox" id="account-nominus"> Keine Minusstunden <span class="opt">(bezahlt wird, was du arbeitest – z.&nbsp;B. Minijob; nur Plus wird mitgenommen)</span></label>
+        <label class="check" id="nominus-field"><input type="checkbox" id="account-nominus"> Keine Minusstunden <span class="opt">(bezahlt wird, was du arbeitest – z.&nbsp;B. Minijob; nur Plus wird mitgenommen)</span></label>
         <div class="row">
           <label class="field">Zählt ab <input type="date" id="account-start"></label>
           <label class="field">Anfangsstand <span class="opt">(Std., optional)</span>
