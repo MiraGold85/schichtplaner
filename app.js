@@ -126,6 +126,13 @@ function setupPauseChips(chipsId, inputId, onChange) {
 }
 const isCredit = o => o.kind === 'absence' || o.kind === 'holiday';
 const workMinutes = list => list.filter(o => !isPrivate(o)).reduce((s, o) => s + occMinutes(o), 0);
+// Wirklich gearbeitet (ohne Gutschriften für Feiertag/Urlaub/Krank) und die Gutschriften getrennt
+const realWorkMinutes = list => list.filter(o => !isPrivate(o) && !isCredit(o)).reduce((s, o) => s + occMinutes(o), 0);
+const creditMinutes = list => list.filter(o => !isPrivate(o) && isCredit(o)).reduce((s, o) => s + occMinutes(o), 0);
+const daySumText = list => {
+  const w = realWorkMinutes(list), c = creditMinutes(list);
+  return [w ? fmtDuration(w) : '', c ? `${w ? '+ ' : ''}${fmtHours(c)} gutgeschr.` : ''].filter(Boolean).join(' ');
+};
 const ABSENCE_LABEL = { urlaub: 'Urlaub', krank: 'Krank', abbau: 'Ü-Abbau' };
 const ABSENCE_ICON = { urlaub: '🌴', krank: '🤒', abbau: '⏳' };
 // Text zur Gutschrift: beim Überstundenabbau gibt es keine – die Stunden gehen vom Konto ab
@@ -956,7 +963,7 @@ function renderWeek(ws) {
     const occ = occurrencesOn(d);
     const gaps = dayGaps(occ);
     const holiday = holidayName(d);
-    const total = workMinutes(occ);
+    const total = daySumText(occ);
     const infos = [
       holiday ? `🎉 ${holiday}` : '',
       ...birthdaysOn(d).map(b => `🎂 ${b.name}`),
@@ -965,7 +972,7 @@ function renderWeek(ws) {
     return el('div', { class: 'wday' + (d === today ? ' today' : '') + (d === view.selected ? ' selected' : '') },
       el('button', { class: 'whead' + (holiday ? ' holiday' : ''), onclick: () => openDayView(d) },
         el('span', { class: 'wname' }, fromISO(d).toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'numeric' }) + (d === today ? ' · heute' : '')),
-        el('span', { class: 'wsum' }, total ? fmtDuration(total) : ''), el('span', { class: 'chev' }, '›')),
+        el('span', { class: 'wsum' }, total), el('span', { class: 'chev' }, '›')),
       infos.length ? el('div', { class: 'winfo' }, infos.join(' · ')) : null,
       ...(occ.length ? occ.map(o => weekEntry(o, gaps.get(o))) : [el('div', { class: 'wfree' }, 'frei')]));
   }));
@@ -1261,8 +1268,7 @@ function renderDay() {
   if (renderDay.last !== date) { packingOpen = null; renderDay.last = date; }
   const occ = occurrencesOn(date);
   $('day-title').textContent = date === todayISO() ? 'Heute, ' + fmtDayTitle(date).split(', ')[1] : fmtDayTitle(date);
-  const total = workMinutes(occ);
-  $('day-sum').textContent = total ? fmtDuration(total) : '';
+  $('day-sum').textContent = daySumText(occ);
   $('open-day').hidden = calMode() === 'day';
 
   const list = $('day-list');
@@ -1327,7 +1333,7 @@ function renderDay() {
       `🏠 ${o.autoBack ? '≈ ' : ''}${fmtDuration(o.back || 0)} Rückfahrt` + (o.kmBack ? ` · ${o.autoKmBack ? '≈ ' : ''}${fmtKm(o.kmBack)}` : '')));
   }
   const dayTravel = [...dayTotals(occ).values()].reduce((a, t) => a + t.travel, 0);
-  if (dayTravel) list.append(el('p', { class: 'hint center' }, `Unterwegs heute: ${fmtDuration(workMinutes(occ) + dayTravel)} (davon ${fmtDuration(dayTravel)} Fahrt)`));
+  if (dayTravel) list.append(el('p', { class: 'hint center' }, `Unterwegs heute: ${fmtDuration(realWorkMinutes(occ) + dayTravel)} (davon ${fmtDuration(dayTravel)} Fahrt)`));
   if (occ.some(o => o.autoTravel || o.autoKm)) list.append(el('p', { class: 'hint center' }, '≈ automatisch über die Adressen berechnet'));
 }
 
